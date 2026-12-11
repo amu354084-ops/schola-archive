@@ -1,0 +1,84 @@
+// Амният ва ҳисобҳо: рамзи амниятии мактаб, «Ҳисоби ман»-и корманд, ҳисобҳо барои ҳамаи минтақаҳо якбора
+import { createRequire } from 'module'; const require = createRequire(import.meta.url);
+const B='http://localhost:3123'; let f=0; const ok=(c,m)=>{console.log((c?'✔ ':'✘ ')+m); if(!c) f++;};
+const ag=(ip)=>{let ck={};const fn=async(m,u,b,h={})=>{const raw=Buffer.isBuffer(b);const r=await fetch(B+u,{method:m,headers:{...(raw?{'Content-Type':'application/octet-stream'}:{'Content-Type':'application/json'}),'X-Forwarded-For':ip,Cookie:Object.entries(ck).map(([k,v])=>k+'='+v).join('; '),...h},body:b!==undefined?(raw?b:JSON.stringify(b)):undefined});
+  (r.headers.getSetCookie?.()||[]).forEach(s=>{const [kv]=s.split(';');const i=kv.indexOf('=');ck[kv.slice(0,i)]=kv.slice(i+1)});const buf=Buffer.from(await r.arrayBuffer());let j;try{j=JSON.parse(buf.toString())}catch{j=buf}return{s:r.status,j,h:r.headers}};fn.ck=()=>Object.entries(ck).map(([k,v])=>k+'='+v).join('; ');return fn};
+const psql=sql=>require('child_process').execSync(`psql -X -q -At -d ${process.env.TEST_DB||'schola_archive'} -c "${sql}"`,{stdio:'pipe'}).toString().trim();
+const S=ag('10.12.0.1'), M=ag('10.12.0.2'), R=ag('10.12.0.3'), D=ag('10.12.0.4'), N=ag('10.12.0.5');
+let r=await M('POST','/api/m/login',{login:'vazorat',password:'Dushanbe-2027!'}); ok(r.s===200,'ministry login');
+// ---------- рамзи амниятӣ ----------
+r=await S('POST','/api/register',{region:'sughd',district:'шаҳри Хуҷанд',kind:'school',number:'77',director_name:'Пинова Т.',login:'pin77',password:'Pin-School-1'});
+const sid=(await S('GET','/api/me')).j.id; await M('POST',`/api/m/schools/${sid}/approve`);
+r=await S('GET','/api/school'); ok(r.s===200 && r.j.has_pin===false && 'pw_changed_at' in r.j,'new school has no PIN (pw_changed_at present)');
+r=await S('PUT','/api/school/pin',{password:'wrong-pass',pin:'482615'}); ok(r.s===400 && r.j.field==='password' && r.j.left===4 && /Пароли ҳозира/.test(r.j.error),'setting PIN needs the current password (field, 4 attempts left)');
+r=await S('PUT','/api/school/pin',{password:'Pin-School-1',pin:'4826'}); ok(r.s===400 && r.j.field==='new_pin' && /6 рақам/.test(r.j.error),'PIN must be exactly 6 digits');
+r=await S('PUT','/api/school/pin',{password:'Pin-School-1',pin:'48a615'}); ok(r.s===400 && r.j.field==='new_pin','PIN must be digits only');
+for (const w of ['123456','654321','111111','121212','123123','112233','159753','000000','012345'])
+  { r=await S('PUT','/api/school/pin',{password:'Pin-School-1',pin:w}); ok(r.s===400 && r.j.field==='new_pin' && /осон/.test(r.j.error),`weak PIN ${w} rejected`); }
+ok(psql(`select count(*) from login_guard where key='sec:${sid}' and fails>0`)==='1','weak-PIN errors do not count as wrong attempts (only the wrong password did)');
+r=await S('POST','/api/school/pin/check',{pin:'482615'}); ok(r.s===400 && r.j.field==='no_pin','PIN check before a PIN exists');
+r=await S('PUT','/api/school/pin',{password:'Pin-School-1',pin:'482615'}); ok(r.s===200,'PIN set (6 digits)');
+ok(psql(`select count(*) from login_guard where key='sec:${sid}'`)==='0','success clears the wrong-attempt counter');
+r=await S('GET','/api/school'); ok(r.j.has_pin===true && !!r.j.pin_set_at && !('pin_hash' in r.j),'has_pin true, hash never sent');
+ok(psql(`select pin_hash like '$2%' from schools where id=${sid}`)==='t','PIN stored hashed');
+r=await S('POST','/api/school/pin/check',{pin:'111222'}); ok(r.s===400 && r.j.field==='pin' && r.j.left===4,'PIN check: wrong → field pin, 4 left');
+r=await S('POST','/api/school/pin/check',{pin:'482615'}); ok(r.s===200 && r.j.ok,'PIN check: right');
+r=await S('PUT','/api/school/password',{old_password:'Pin-School-1',new_password:'short'}); ok(r.s===400 && r.j.field==='new_password','new password rules are checked first (no attempt used)');
+r=await S('PUT','/api/school/password',{old_password:'Pin-School-1',new_password:'pin77-school-x'}); ok(r.s===400 && r.j.field==='new_password' && /логин/.test(r.j.error),'new password must not contain the login');
+r=await S('PUT','/api/school/password',{old_password:'Pin-School-1',new_password:'Pin-School-2'}); ok(r.s===400 && r.j.field==='pin_required','password change without PIN refused (pin_required)');
+r=await S('PUT','/api/school/password',{old_password:'Pin-School-1',new_password:'Pin-School-2',pin:'111111'}); ok(r.s===400 && r.j.field==='pin' && r.j.left===4 && /Рамзи амниятӣ нодуруст/.test(r.j.error),'wrong PIN refused (4 left)');
+r=await S('PUT','/api/school/password',{old_password:'Wrong-Old-1',new_password:'Pin-School-2',pin:'482615'}); ok(r.s===400 && r.j.field==='password' && r.j.left===3,'wrong old password → field password (3 left)');
+r=await S('PUT','/api/school/password',{old_password:'Pin-School-1',new_password:'Pin-School-2',pin:'482615'}); ok(r.s===200,'password changed with PIN');
+r=await S('GET','/api/school'); ok(!!r.j.pw_changed_at,'pw_changed_at shown after the change');
+r=await S('PUT','/api/school/pin',{password:'Pin-School-2',pin:'593712'}); ok(r.s===400 && r.j.field==='pin_required','changing PIN needs the old PIN');
+r=await S('PUT','/api/school/pin',{old_pin:'000999',pin:'593712'}); ok(r.s===400 && r.j.field==='pin','changing PIN: wrong old PIN refused');
+r=await S('PUT','/api/school/pin',{old_pin:'482615',pin:'482615'}); ok(r.s===400 && r.j.field==='new_pin' && /фарқ/.test(r.j.error),'new PIN must differ from the old one');
+r=await S('PUT','/api/school/pin',{old_pin:'482615',pin:'593712'}); ok(r.s===200,'PIN changed with the old PIN only (no password needed)');
+for(let i=0;i<4;i++) await S('PUT','/api/school/password',{old_password:'Pin-School-2',new_password:'Pin-School-3',pin:'000111'});
+r=await S('PUT','/api/school/password',{old_password:'Pin-School-2',new_password:'Pin-School-3',pin:'000111'}); ok(r.s===429 && r.j.field==='locked' && r.j.retry>800 && r.j.retry<=900,'5th wrong attempt → locked, retry in seconds ('+r.j.retry+')');
+r=await S('PUT','/api/school/password',{old_password:'Pin-School-2',new_password:'Pin-School-3',pin:'593712'}); ok(r.s===429 && r.j.field==='locked','locked for 15 minutes even with the right PIN');
+r=await S('POST','/api/school/pin/check',{pin:'593712'}); ok(r.s===429,'PIN check is locked too');
+r=await M('POST',`/api/m/schools/${sid}/reset-password`); ok(r.s===200 && r.j.password,'ministry resets school password');
+ok(psql(`select coalesce(pin_hash,'null') from schools where id=${sid}`)==='null','reset clears the PIN');
+ok(psql(`select count(*) from login_guard where key='sec:${sid}'`)==='0','reset clears the lock');
+const N2=ag('10.12.0.6'); r=await N2('POST','/api/login',{login:'pin77',password:r.j.password}); ok(r.s===200,'login with temporary password');
+r=await N2('PUT','/api/school/password',{old_password:(await (async()=>'')()),new_password:'x'}); ok(r.s===400,'forced change still checks the password');
+// ---------- паролҳои маъмул қабул намешаванд ----------
+const W=ag('10.12.0.9');
+r=await W('POST','/api/register',{region:'sughd',district:'шаҳри Хуҷанд',kind:'school',number:'78',director_name:'Т',login:'weak78',password:'12345678'}); ok(r.s===400 && /маъмул/.test(r.j.error),'common password 12345678 refused at registration');
+r=await W('POST','/api/register',{region:'sughd',district:'шаҳри Хуҷанд',kind:'school',number:'78',director_name:'Т',login:'weak78',password:'weak78-school'}); ok(r.s===400 && /логин/.test(r.j.error),'password containing the login refused');
+r=await W('POST','/api/register',{region:'sughd',district:'шаҳри Хуҷанд',kind:'school',number:'78',director_name:'Т',login:'weak78',password:'aaaaaaaaa'}); ok(r.s===400,'one repeated character refused');
+r=await W('POST','/api/register',{region:'sughd',district:'шаҳри Хуҷанд',kind:'school',number:'78',director_name:'Т',login:'weak78',password:'Bog-e-Sabz-2026'}); ok(r.s===200,'strong password accepted');
+r=await M('PUT','/api/m/password',{old_password:'Dushanbe-2027!',new_password:'password1'}); ok(r.s===400 && /маъмул/.test(r.j.error),'official: common password refused');
+r=await M('PUT','/api/m/password',{old_password:'Dushanbe-2027!',new_password:'vazorat-2028'}); ok(r.s===400 && /логин/.test(r.j.error),'official: password with login refused');
+r=await fetch(B+'/'); ok(r.headers.get('cross-origin-opener-policy')==='same-origin' && r.headers.get('cross-origin-resource-policy')==='same-origin','COOP and CORP headers');
+// ---------- «Ҳисоби ман» ----------
+r=await M('GET','/api/m/account'); ok(r.s===200 && r.j.login==='vazorat' && r.j.level_name==='Вазорат' && Array.isArray(r.j.logins) && r.j.logins.length>=1 && !('password_hash' in r.j),'account info');
+r=await M('PUT','/api/m/account',{full_name:'  ',position:'x'}); ok(r.s===400,'empty name rejected');
+r=await M('PUT','/api/m/account',{full_name:'Раҳимова Нигина',position:'Сармутахассис',phone:'abc'}); ok(r.s===400 && /телефон/i.test(r.j.error),'bad phone rejected');
+r=await M('PUT','/api/m/account',{full_name:'Раҳимова Нигина',position:'Сармутахассис',phone:'+992 90 123 45 67'}); ok(r.s===200,'account saved');
+r=await M('GET','/api/m/account'); ok(r.j.full_name==='Раҳимова Нигина' && r.j.phone==='+992 90 123 45 67' && r.j.position==='Сармутахассис','account updated');
+r=await M('GET','/api/m/me'); ok(r.j.full_name==='Раҳимова Нигина','header name updated');
+ok(psql(`select count(*) from access_log where action='update_profile'`)!=='0','profile change in the audit log');
+ok(psql(`select count(*) from history where tbl='officials'`)!=='0','old profile kept in history');
+// ---------- ҳисобҳо барои ҳамаи минтақаҳо ----------
+const before=+psql(`select count(*) from officials where active and level in ('region','district')`);
+r=await M('POST','/api/m/officials/bulk'); const B1=r.j;
+ok(r.s===200 && B1.created.length+B1.skipped.length===83,'ministry bulk: 5 regions + 78 districts considered ('+B1.created.length+' created, '+B1.skipped.length+' skipped)');
+ok(B1.skipped.some(x=>x.district==='шаҳри Хуҷанд' && x.login==='khujand'),'units with an account are skipped (Хуҷанд → khujand)');
+ok(B1.created.some(x=>x.login==='vil-khatlon' && x.level==='region') && B1.created.some(x=>x.login==='n-asht' && x.district==='ноҳияи Ашт') && B1.created.some(x=>x.login==='sh-bokhtar'),'readable logins (vil-khatlon, n-asht, sh-bokhtar)');
+ok(new Set(B1.created.map(x=>x.login)).size===B1.created.length && B1.created.every(x=>/^[a-z0-9_.-]{3,30}$/.test(x.login) && x.password.length===10),'logins unique and valid, 10-char passwords');
+ok(+psql(`select count(*) from officials where active and level in ('region','district')`)===before+B1.created.length,'accounts stored');
+ok(psql(`select bool_and(must_change_pw) from officials where login in ('vil-khatlon','n-asht')`)==='t','temporary passwords must be changed');
+const ash=B1.created.find(x=>x.login==='n-asht'); r=await D('POST','/api/m/login',{login:'n-asht',password:ash.password}); ok(r.s===200,'district logs in with the temporary password');
+r=await D('GET','/api/m/overview'); ok(r.s===403 && r.j.must_change_pw,'… and must change it first');
+r=await D('PUT','/api/m/password',{old_password:ash.password,new_password:'Ashti-2026!'}); ok(r.s===200,'district sets own password');
+r=await D('GET','/api/m/me'); ok(r.j.level==='district' && r.j.district==='ноҳияи Ашт','district scope correct');
+r=await D('POST','/api/m/officials/bulk'); ok(r.s===403,'district cannot bulk-create');
+r=await M('POST','/api/m/officials/bulk'); ok(r.s===200 && r.j.created.length===0 && r.j.skipped.length===83,'second run creates nothing (no duplicates)');
+const kh=B1.created.find(x=>x.login==='vil-khatlon'); await R('POST','/api/m/login',{login:'vil-khatlon',password:kh.password}); await R('PUT','/api/m/password',{old_password:kh.password,new_password:'Khatlon-2026!'});
+r=await R('POST','/api/m/officials/bulk'); ok(r.s===200 && r.j.created.length===0 && r.j.skipped.length===27 && r.j.skipped.every(x=>x.region==='khatlon'),'region bulk covers only its 27 districts');
+r=await M('POST','/api/m/officials/sheet',{rows:B1.created.slice(0,3)}); ok(r.s===200 && Buffer.isBuffer(r.j) && r.j.slice(0,2).toString()==='PK' && /xlsx/.test(r.h.get('content-disposition')),'logins sheet is a real .xlsx');
+r=await D('POST','/api/m/officials/sheet',{rows:[]}); ok(r.s===403,'district cannot build the sheet');
+ok(psql(`select count(*) from access_log where action='bulk_officials'`)==='1','bulk creation in the audit log (once)');
+console.log(f?f+' FAILED':'ALL PASSED');

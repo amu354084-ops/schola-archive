@@ -1,0 +1,13 @@
+# Навсозии бехатарии бастаҳо: ҳар ҳафта GitHub худаш навсозиҳои express, pg ва ғ.-ро пешниҳод мекунад.
+# Ҳар пешниҳод аввал аз санҷиши худкор («Санҷиш») мегузарад — танҳо агар ҳама сабз ✔ бошад, қабул кунед.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

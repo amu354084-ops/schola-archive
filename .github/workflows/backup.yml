@@ -1,0 +1,35 @@
+# Нусхаи эҳтиётии ҳаррӯзаи база.
+# Ҳар шаб тамоми базаро (pg_dump) мегирад ва дар GitHub → Actions → ин кор → Artifacts нигоҳ медорад.
+# Танзим: Settings → Secrets and variables → Actions → New repository secret
+#   Name: DATABASE_URL   Value: ҳамон сатри пайвасти Neon
+name: Нусхаи эҳтиётии база
+
+on:
+  schedule:
+    - cron: '30 21 * * *'      # ҳар рӯз соати 02:30 бо вақти Душанбе
+  workflow_dispatch:            # инчунин дастӣ: тугмаи «Run workflow»
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Гирифтани нусха (pg_dump)
+        shell: bash
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DATABASE_URL:-}" ]; then echo "Secret DATABASE_URL гузошта нашудааст"; exit 1; fi
+          f="arxiv-$(date -u +%Y-%m-%d).sql.gz"
+          docker run --rm -e DATABASE_URL postgres:18 sh -c 'pg_dump --no-owner --no-privileges "$DATABASE_URL"' | gzip -9 > "$f"
+          size=$(stat -c%s "$f"); echo "Андоза: $size байт"
+          if [ "$size" -lt 2000 ]; then echo "Нусха аз ҳад хурд аст — хатогӣ"; exit 1; fi
+          zcat "$f" | grep -q "CREATE TABLE public.students" || { echo "Ҷадвали students дар нусха нест"; exit 1; }
+          echo "FILE=$f" >> "$GITHUB_ENV"
+      - name: Нигоҳ доштан
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.FILE }}
+          path: ${{ env.FILE }}
+          retention-days: 30

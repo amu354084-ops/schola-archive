@@ -1,0 +1,6 @@
+node_modules/
+.env
+backup.sql
+.env.*
+!.env.example
+*.dump

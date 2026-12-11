@@ -1,0 +1,24 @@
+# Render Blueprint: сервиси веб. Базаро (DATABASE_URL) аз Neon ё дигар хизматрасонии PostgreSQL гузоред.
+services:
+  - type: web
+    name: schola-archive
+    runtime: node
+    plan: free
+    buildCommand: npm install --omit=dev
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: ADMIN_LOGIN
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      # Ҳадди ҳаҷми ҳамаи файлҳои чат (ГБ). Базаи ройгони Neon 0.5 ГБ аст — бе ин ҳад файлҳои чат онро пур мекунанд.
+      # Агар базаи калонтар дошта бошед, ин рақамро зиёд кунед.
+      - key: CHAT_MAX_GB
+        value: "0.3"
